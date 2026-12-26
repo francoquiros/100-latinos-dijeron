@@ -1,11 +1,13 @@
 import express from 'express';
+import { randomInt } from 'node:crypto';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { resolve } from 'node:path';
 import { Server } from 'socket.io';
 import { z } from 'zod';
-import { actionSchema, configSchema, questionsSchema, validationMessages } from '../../shared/schemas/game.js';
+import { actionSchema, editedQuestionsSchema, setupConfigSchema, questionsSchema, validationMessages } from '../../shared/schemas/game.js';
 import type { GameAction, PublicGameState } from '../../shared/types/game.js';
+import { configuredRoundCount, multipliersForRounds } from '../../shared/rounds.js';
 import { applyAction, createGame, publicState } from './engine/gameEngine.js';
 import { checkDraft, loadDefaults } from './config/load.js';
 import { readStore, writeStore, type StoredState } from './persistence/store.js';
@@ -13,21 +15,35 @@ import { readStore, writeStore, type StoredState } from './persistence/store.js'
 const app = express(), http = createServer(app), io = new Server(http);
 app.disable('x-powered-by');
 app.use(express.json({limit: '2mb'}));
-let draft = await loadDefaults();
-let stored: StoredState = {version: 1, revision: 0, game: null, history: [], draft};
+const defaults = await loadDefaults();
+const gameBankSource = 'Editor · solo para esta partida';
+const defaultBankSource = 'Predeterminado de la aplicación';
+function defaultBank(state: StoredState) {
+  return state.defaultQuestions
+    ? {questions:state.defaultQuestions, questionsSource:defaultBankSource}
+    : {questions:defaults.questions, questionsSource:defaults.questionsSource};
+}
+let stored: StoredState = {version: 1, revision: 0, game: null, history: [], draft: defaults};
 let paused = false, recoveryWarning: string | null = null;
 try {
   const saved = await readStore();
   if (saved) {
     stored = saved;
     paused = !!saved.game;
-    // Defaults are refreshed at startup; an active game keeps its own snapshot.
-    if (!paused) stored.draft = draft;
+    // Refresh file defaults for new games while keeping the saved game snapshot.
+    stored.draft = checkDraft({
+      ...defaults,
+      ...(saved.draft.configSource === 'Archivo cargado' || saved.draft.configSource === 'Partida actual' ||
+          saved.draft.configSource === 'Ajustes de la aplicación'
+        ? {config: saved.draft.config, configSource: saved.draft.configSource} : {}),
+      ...(saved.draft.questionsSource === 'Archivo cargado' || saved.draft.questionsSource === 'Partida actual' ||
+          saved.draft.questionsSource === gameBankSource
+        ? {questions: saved.draft.questions, questionsSource: saved.draft.questionsSource} : defaultBank(saved))
+    });
   }
 } catch {
   recoveryWarning = 'La partida guardada no es válida. Puedes iniciar una nueva.';
 }
-draft = stored.draft;
 let queue: Promise<unknown> = Promise.resolve();
 function serial<T>(fn: () => Promise<T>): Promise<T> {
   const result = queue.then(fn);
@@ -43,9 +59,11 @@ function publicSnapshot(): PublicGameState {
   const c = stored.draft.config;
   return {status: 'SETUP', title: c?.title ?? '100 Latinos Dijeron', subtitle: c?.subtitle ?? 'Edición Navideña',
     teams: c ? [{...c.teams[0],score:0},{...c.teams[1],score:0}] : [{id:'A',name:'Equipo A',score:0},{id:'B',name:'Equipo B',score:0}],
-    roundNumber: null, totalRounds: c?.roundMultipliers.length ?? 0, multiplier: null, question: null,
+    roundNumber: null, totalRounds: c ? configuredRoundCount(c, stored.draft.questions?.length ?? 0) : 0,
+    multiplier: null, question: null,
     answers: [], strikes: 0, maxStrikes: c?.maxStrikes ?? 3, roundPoints: 0, activeTeamId: null,
-    stealTeamId: null, roundWinnerId: null, gameWinnerId: null, isTie: false, soundsEnabled: c?.soundsEnabled ?? true, revision: stored.revision};
+    stealTeamId: null, roundWinnerId: null, gameWinnerId: null, isTie: false,
+    soundsEnabled: c?.soundsEnabled ?? true, theme: c?.theme, revision: stored.revision};
 }
 function broadcast() {
   io.to('admin').emit('game:adminState', adminSnapshot());
@@ -62,21 +80,50 @@ app.get('/api/setup/status', (_req,res) => res.json({
   questionCount: stored.draft.questions?.length ?? 0, errors: stored.draft.errors, warnings: stored.draft.warnings,
   canResume: paused, active: !!stored.game && !paused, recoveryWarning
 }));
-for (const kind of ['config','questions'] as const) {
-  app.post('/api/setup/' + kind, async (req,res) => {
+function updateSetup(kind: 'config' | 'questions', source: string) {
+  return async (req: express.Request, res: express.Response) => {
     try {
       await serial(async () => {
         if (stored.game) throw new Error('Termina o reinicia la partida antes de cambiar archivos.');
-        const parsed = (kind === 'config' ? configSchema : questionsSchema).safeParse(req.body);
+        const parsed = (kind === 'config' ? setupConfigSchema : questionsSchema).safeParse(req.body);
         if (!parsed.success) throw new Error(validationMessages(parsed.error).join('; '));
         const nextDraft = checkDraft({...stored.draft, [kind]: parsed.data,
-          [kind === 'config' ? 'configSource' : 'questionsSource']: 'Archivo cargado'});
+          [kind === 'config' ? 'configSource' : 'questionsSource']: source});
         await commit({...stored, draft: nextDraft, revision: stored.revision + 1});
       });
       res.json({ok:true});
     } catch (e) { res.status(400).json({error: (e as Error).message}); }
-  });
+  };
 }
+app.post('/api/setup/config', updateSetup('config', 'Archivo cargado'));
+app.post('/api/setup/questions', updateSetup('questions', 'Archivo cargado'));
+app.put('/api/setup/config', updateSetup('config', 'Ajustes de la aplicación'));
+const editBankSchema = z.object({
+  scope: z.enum(['game','default']),
+  expectedRevision: z.number().int().nonnegative(),
+  questions: editedQuestionsSchema
+});
+app.put('/api/setup/questions', async (req,res) => {
+  const parsed = editBankSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({error:validationMessages(parsed.error).join('; ')});
+    return;
+  }
+  const {scope, expectedRevision, questions} = parsed.data;
+  try {
+    await serial(async () => {
+      if (stored.game) throw new Error('Reinicia la partida antes de editar el banco.');
+      if (expectedRevision !== stored.revision) throw new Error('La configuración cambió. Cierra y vuelve a abrir el editor.');
+      const questionsSource = scope === 'default' ? defaultBankSource : gameBankSource;
+      const draft = checkDraft({...stored.draft, questions, questionsSource});
+      await commit({...stored, draft, revision:stored.revision + 1,
+        ...(scope === 'default' ? {defaultQuestions:questions} : {})});
+    });
+    res.json({ok:true});
+  } catch (error) {
+    res.status(409).json({error:(error as Error).message});
+  }
+});
 app.use('/api', (_req,res) => res.status(404).json({error:'Ruta no encontrada.'}));
 app.use(express.static(resolve('dist/client')));
 app.get('/{*path}', (_req,res) => res.sendFile(resolve('dist/client/index.html')));
@@ -91,16 +138,26 @@ async function act(action: GameAction, expectedRevision: number) {
   let next: StoredState = {...stored, revision}, nextPaused = paused;
   if (action.type === 'start') {
     if (stored.game && !paused) throw new Error('Ya hay una partida activa.');
-    const d = checkDraft(stored.draft);
-    if (d.errors.length || !d.config || !d.questions) throw new Error('Corrige la configuración antes de iniciar.');
-    next = {...next, game: createGame(d.config,d.questions,revision), history: []}; nextPaused = false;
+    const {config, questions} = stored.draft;
+    if (!config || !questions) throw new Error('Corrige la configuración antes de iniciar.');
+    const count = action.roundCount ?? configuredRoundCount(config, questions.length);
+    const [error] = checkDraft(stored.draft, count).errors;
+    if (error) throw new Error(error);
+    const pool = [...questions];
+    for (let index = 0; index < count; index++) {
+      const swap = randomInt(index, pool.length);
+      [pool[index], pool[swap]] = [pool[swap], pool[index]];
+    }
+    const {roundMultiplierRanges: _ranges, ...baseConfig} = config;
+    const gameConfig = {...baseConfig, roundCount: count, roundMultipliers: multipliersForRounds(config, count)};
+    next = {...next, game: createGame(gameConfig, pool.slice(0, count), revision), history: []}; nextPaused = false;
   } else if (action.type === 'resume') {
     if (!paused || !stored.game) throw new Error('No hay partida guardada para recuperar.');
     next.game = {...stored.game, revision}; nextPaused = false;
   } else if (action.type === 'reset') {
-    const preserved = stored.game ? checkDraft({...stored.draft, config: stored.game.config, questions: stored.game.questions,
-      configSource: 'Partida actual', questionsSource: 'Partida actual'}) : stored.draft;
-    next = {...next, game: null, history: [], draft: preserved}; nextPaused = false;
+    const draft = stored.game && stored.draft.questionsSource === gameBankSource
+      ? checkDraft({...stored.draft, ...defaultBank(stored)}) : stored.draft;
+    next = {...next, game: null, history: [], draft}; nextPaused = false;
   } else {
     if (!stored.game || paused) throw new Error('Inicia o recupera una partida primero.');
     if (action.type === 'undo') {
@@ -119,7 +176,7 @@ async function act(action: GameAction, expectedRevision: number) {
       next.game?.status !== beforeStatus && next.game?.status === 'GAME_COMPLETED' ? 'game' :
       next.game?.status !== beforeStatus && next.game?.status === 'ROUND_COMPLETED' ? 'round' : action.type === 'strike' ? 'strike' :
       action.type === 'reveal' ? 'correct' : null;
-    if (effect) io.to('display').emit('game:effect', effect);
+    if (effect && next.game?.soundsEnabled) io.to('display').emit('game:effect', effect);
   }
 }
 const events: Record<string, GameAction['type']> = {

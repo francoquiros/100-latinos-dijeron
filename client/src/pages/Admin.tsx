@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Header, Connection } from '../components/Brand.js';
 import { useGame } from '../context/GameContext.js';
 import type { GameAction } from '../../../shared/types/game.js';
+import { themeAppearance } from '../styles/theme.js';
 export default function Admin() {
   const {admin,connected,act,error,clearError} = useGame();
   const [busy,setBusy] = useState(false);
@@ -18,7 +19,7 @@ export default function Admin() {
     setBusy(false);
   }
   const disabled=!connected||busy;
-  return <div className="appShell"><Header section="Administrador"/>
+  return <div className="appShell" {...themeAppearance(g.config.theme)}><Header section="Administrador"/>
     <main className="adminPage">
       <div className="pageHeading"><div><div className="eyebrow">PARTIDA EN VIVO</div><h1>Control de juego</h1></div>
         <Connection connected={connected}/></div>

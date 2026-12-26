@@ -1,6 +1,7 @@
 {
   "title": "100 Latinos Dijeron",
   "subtitle": "Edición Navideña",
+  "theme": "navidad",
   "teams": [
     {
       "id": "A",
@@ -11,19 +12,11 @@
       "name": "Equipo B"
     }
   ],
-  "roundMultipliers": [
-    1,
-    1,
-    1,
-    1,
-    1,
-    1,
-    2,
-    2,
-    2,
-    2,
-    2,
-    3
+  "roundCount": 12,
+  "roundMultiplierRanges": [
+    { "through": 6, "multiplier": 1 },
+    { "through": 11, "multiplier": 2 },
+    { "through": null, "multiplier": 3 }
   ],
   "maxStrikes": 3,
   "includeStealAnswerPoints": true,

@@ -89,5 +89,6 @@ export function publicState(s: GameState): PublicGameState {
     roundPoints: r.winnerTeamId ? r.awardedPoints : r.basePoints * r.multiplier,
     activeTeamId: r.activeTeamId, stealTeamId: s.status === 'STEAL_PENDING' ? s.teams.find(t => t.id !== r.activeTeamId)!.id : null,
     roundWinnerId: r.winnerTeamId, gameWinnerId: s.status === 'GAME_COMPLETED' && !tie ? [...s.teams].sort((a,b) => b.score-a.score)[0].id : null,
-    isTie: s.status === 'GAME_COMPLETED' && tie, soundsEnabled: s.soundsEnabled, revision: s.revision };
+    isTie: s.status === 'GAME_COMPLETED' && tie, soundsEnabled: s.soundsEnabled,
+    theme: s.config.theme, revision: s.revision };
 }

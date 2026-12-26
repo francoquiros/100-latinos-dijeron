@@ -1,20 +1,71 @@
 import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 test('administra una partida desde dos pantallas',async({browser})=>{
   const adminContext=await browser.newContext(), displayContext=await browser.newContext();
   const admin=await adminContext.newPage(), display=await displayContext.newPage();
+  await display.addInitScript(()=>{
+    const audioTest = Object.assign(window,{playedTones:[] as number[]});
+    const play = HTMLMediaElement.prototype.play;
+    let clicked = false;
+    window.addEventListener('click',()=>{clicked = true;},{capture:true,once:true});
+    HTMLMediaElement.prototype.play = function() {
+      if (!clicked) return Promise.reject(new DOMException('Autoplay bloqueado','NotAllowedError'));
+      return play.call(this);
+    };
+    document.addEventListener('playing',event=>{
+      const player = event.target;
+      if (player instanceof HTMLAudioElement && !player.muted && player.currentSrc.startsWith('data:audio/wav;')) {
+        audioTest.playedTones.push(player.duration);
+      }
+    },true);
+  });
+  const playedTones = () => display.evaluate(()=>(window as Window & {playedTones?:number[]}).playedTones);
   await admin.goto('/setup');
   await expect(admin.getByRole('button',{name:'Iniciar partida'})).toBeEnabled();
+  const settings = admin.getByRole('dialog',{name:'Ajustes de la partida'});
+  await admin.getByRole('button',{name:'Ajustes',exact:true}).click();
+  const rounds = settings.getByRole('spinbutton',{name:'Cantidad de rondas'});
+  const saveSettings = settings.getByRole('button',{name:'Guardar ajustes'});
+  const roundSummary = admin.locator('.facts > div').filter({hasText:'Cantidad de rondas'});
+  await expect(rounds).toHaveAttribute('max','28');
+  await saveSettings.click();
+  await expect(settings).not.toBeVisible();
+  await admin.getByRole('button',{name:'Ajustes',exact:true}).click();
+  await rounds.fill('29');
+  await saveSettings.click();
+  await expect(settings).toBeVisible();
+  await rounds.fill('2');
+  await expect(settings.locator('.themeSwatches span')).toHaveCount(12);
+  await settings.getByRole('radio',{name:'Océano'}).check();
+  await expect(settings).toHaveAttribute('data-theme','oceano');
+  await saveSettings.click();
+  await expect(settings).not.toBeVisible();
+  await expect(roundSummary.getByText('2',{exact:true})).toBeVisible();
+  await expect(admin.locator('.appShell')).toHaveAttribute('data-theme','oceano');
   await display.goto('/display');
+  await expect(display.locator('.displayPage')).toHaveAttribute('data-theme','oceano');
+  await expect(display.getByRole('button',{name:/activar audio|probar audio/i})).toHaveCount(0);
   await admin.getByRole('button',{name:'Iniciar partida'}).click();
   await expect(admin.getByRole('heading',{name:'Control de juego'})).toBeVisible();
+  const currentQuestion = admin.locator('.adminGrid > section h2');
+  const firstQuestion = await currentQuestion.innerText();
+  const firstAnswer = await admin.locator('.answerName').first().innerText();
+  await expect(display.getByText('1 / 2',{exact:true})).toBeVisible();
   await admin.getByRole('button',{name:'Mostrar pregunta'}).click();
-  await expect(display.getByRole('heading',{name:'Menciona un país al que siempre le va bien en las Olimpiadas.'})).toBeVisible();
-  await expect(display.getByText('Estados Unidos',{exact:true})).toHaveCount(0);
+  await expect(display.getByRole('heading',{name:firstQuestion,exact:true})).toBeVisible();
+  await expect(display.getByText(firstAnswer,{exact:true})).toHaveCount(0);
   await admin.getByRole('button',{name:'Equipo A toma el control'}).click();
   await admin.getByRole('button',{name:'Revelar',exact:true}).first().click();
-  await expect(display.getByText('Estados Unidos',{exact:true})).toBeVisible();
+  await expect(display.getByText(firstAnswer,{exact:true})).toBeVisible();
+  await expect(display.getByRole('alert')).toContainText('un clic en el tablero');
+  await display.getByRole('heading',{name:firstQuestion,exact:true}).click();
+  await expect(display.getByRole('alert')).toHaveCount(0);
+  await expect.poll(playedTones).toEqual([0.06]);
+  await admin.getByRole('button',{name:'Revelar',exact:true}).first().click();
+  await expect.poll(playedTones).toEqual([0.06,0.17]);
   await display.reload();
-  await expect(display.getByText('Estados Unidos',{exact:true})).toBeVisible();
+  await expect(display.getByText(firstAnswer,{exact:true})).toBeVisible();
+  await expect(display.locator('.displayTitle h1')).toHaveCSS('color','rgb(121, 226, 239)');
   await admin.getByRole('button',{name:'Registrar error'}).click();
   await admin.getByRole('button',{name:'Registrar error'}).click();
   await admin.getByRole('button',{name:'Registrar error'}).click();
@@ -24,6 +75,7 @@ test('administra una partida desde dos pantallas',async({browser})=>{
   const sound = admin.getByRole('checkbox',{name:'Sonidos habilitados'});
   await sound.click();
   await expect(sound).not.toBeChecked();
+  await expect(display.getByText('Sonidos desactivados por el administrador')).toBeVisible();
   await admin.getByRole('button',{name:'Deshacer'}).click();
   await expect(admin.getByRole('heading',{name:'Oportunidad de robo'})).toBeVisible();
   await expect(sound).not.toBeChecked();
@@ -33,10 +85,27 @@ test('administra una partida desde dos pantallas',async({browser})=>{
   await admin.getByRole('button',{name:'Robo fallido'}).click();
   await admin.getByRole('button',{name:'Siguiente ronda'}).click();
   await expect(admin.getByRole('heading',{name:'Duelo inicial'})).toBeVisible();
+  await expect(currentQuestion).not.toHaveText(firstQuestion);
+  await expect(display.getByText('2 / 2',{exact:true})).toBeVisible();
+  await admin.getByRole('button',{name:'Equipo A toma el control'}).click();
+  for (let i = 0; i < 3; i++) await admin.getByRole('button',{name:'Registrar error'}).click();
+  await admin.getByRole('button',{name:'Robo fallido'}).click();
+  await admin.getByRole('button',{name:'Ver ganador'}).click();
+  await expect(admin.getByRole('heading',{name:'Partida terminada'})).toBeVisible();
+  admin.once('dialog',d=>d.accept());
+  await admin.getByRole('button',{name:'Reiniciar partida'}).click();
+  await admin.getByRole('button',{name:'Ajustes',exact:true}).click();
+  await expect(rounds).toHaveValue('2');
+  await rounds.fill('28');
+  await saveSettings.click();
+  await expect(settings).not.toBeVisible();
+  await expect(roundSummary.getByText('28',{exact:true})).toBeVisible();
+  await admin.getByRole('button',{name:'Iniciar partida'}).click();
+  await expect(display.getByText('1 / 28',{exact:true})).toBeVisible();
   await adminContext.close();await displayContext.close();
 });
 
-test('valida archivos y completa una partida personalizada',async({page})=>{
+test('completa una partida personalizada sin botones de reemplazo',async({page,request})=>{
   await page.goto('/setup');
   const startButton = page.getByRole('button',{name:'Iniciar partida'});
   const adminLink = page.getByRole('link',{name:'Ir al administrador'});
@@ -47,17 +116,33 @@ test('valida archivos y completa una partida personalizada',async({page})=>{
     await page.getByRole('button',{name:'Reiniciar partida'}).click();
   }
   await expect(page.getByRole('heading',{name:'Prepara la partida'})).toBeVisible();
-  const inputs=page.locator('input[type=file]');
-  await inputs.nth(0).setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{')});
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.locator('input[type=file]')).toHaveCount(0);
+  await expect(page.getByText('Reemplazar',{exact:true})).toHaveCount(0);
+  const invalid = await request.post('/api/setup/config',{data:'{',headers:{'Content-Type':'application/json'}});
+  expect(invalid.status()).toBe(400);
   const config={title:'Fiesta',subtitle:'Prueba',teams:[{id:'A',name:'Rojo'},{id:'B',name:'Verde'}],
     roundMultipliers:[2],maxStrikes:2,includeStealAnswerPoints:false,soundsEnabled:false};
   const questions=[{id:'one',question:'¿Qué llevas?',answers:[{text:'Pan',points:60},{text:'Agua',points:40}]}];
-  await inputs.nth(0).setInputFiles({name:'config.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(config))});
+  expect((await request.post('/api/setup/config',{data:config})).ok()).toBe(true);
   await expect(page.getByText('Rojo',{exact:true})).toBeVisible();
-  await inputs.nth(1).setInputFiles({name:'questions.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(questions))});
+  await page.getByRole('button',{name:'Ajustes',exact:true}).click();
+  const settings = page.getByRole('dialog',{name:'Ajustes de la partida'});
+  await settings.getByLabel('Nombre del equipo A').fill('Azul');
+  await settings.getByRole('button',{name:'Agregar rango'}).click();
+  const firstRange = settings.getByRole('group',{name:'Rango 1'});
+  await expect(firstRange.getByLabel('Hasta la ronda')).toHaveValue('1');
+  await firstRange.getByLabel('Multiplicador').fill('3');
+  await settings.getByRole('group',{name:'Rango 2'}).getByLabel('Multiplicador').fill('4');
+  await settings.getByRole('button',{name:'Guardar ajustes'}).click();
+  await expect(settings).not.toBeVisible();
+  await expect(page.getByText('Azul',{exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Azul',{exact:true})).toBeVisible();
+  expect((await request.post('/api/setup/questions',{data:questions})).ok()).toBe(true);
+  await expect(page.getByText('Archivo cargado',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Iniciar partida'}).click();
-  await page.getByRole('button',{name:'Rojo toma el control'}).click();
+  await expect(page.locator('.roundBadge')).toContainText('×3');
+  await page.getByRole('button',{name:'Azul toma el control'}).click();
   const unrevealed = page.getByRole('button',{name:'Revelar',exact:true});
   await unrevealed.first().click();
   await expect(unrevealed).toHaveCount(1);
@@ -68,4 +153,63 @@ test('valida archivos y completa una partida personalizada',async({page})=>{
   await unrevealed.click();
   await page.getByRole('button',{name:'Ver ganador'}).click();
   await expect(page.getByRole('heading',{name:'Partida terminada'})).toBeVisible();
+});
+
+test('edita, exporta y guarda bancos predeterminados o de una sola partida',async({page})=>{
+  await page.goto('/setup');
+  const activeLink = page.getByRole('link',{name:'Ir al administrador'});
+  await expect(activeLink.or(page.getByRole('button',{name:'Iniciar partida'}))).toBeVisible();
+  async function reset() {
+    page.once('dialog',dialog=>dialog.accept());
+    await page.getByRole('button',{name:'Reiniciar partida'}).click();
+  }
+  if (await activeLink.isVisible()) {
+    await activeLink.click();
+    await reset();
+  }
+  const bank = page.getByRole('dialog',{name:'Banco de preguntas'});
+  const picker = bank.getByRole('complementary',{name:'Preguntas del banco'});
+  await page.getByRole('button',{name:'Ver preguntas'}).click();
+  await bank.getByRole('button',{name:'Agregar pregunta'}).click();
+  await bank.getByRole('textbox',{name:'Pregunta',exact:true}).fill('¿Qué comés en un turno?');
+  await bank.getByRole('textbox',{name:'Respuesta 1',exact:true}).fill('Arroz con pollo');
+  await bank.getByRole('spinbutton',{name:'Puntos',exact:true}).first().fill('70');
+  await bank.getByRole('button',{name:'Guardar como predeterminado'}).click();
+  await expect(bank.getByRole('alert')).toContainText('100 puntos');
+  await bank.getByRole('button',{name:'Agregar respuesta'}).click();
+  await bank.getByRole('textbox',{name:'Respuesta 2',exact:true}).fill('Churros');
+  await bank.getByRole('spinbutton',{name:'Puntos',exact:true}).last().fill('30');
+  const downloaded = page.waitForEvent('download');
+  await bank.getByRole('button',{name:'Descargar copia'}).click();
+  const copy = await downloaded;
+  expect(copy.suggestedFilename()).toBe('questions.json');
+  const exported = JSON.parse(await readFile(await copy.path(),'utf8'));
+  expect(exported.at(-1).answers).toEqual([{text:'Arroz con pollo',points:70},{text:'Churros',points:30}]);
+  page.once('dialog',dialog=>dialog.dismiss());
+  await bank.getByRole('button',{name:'Guardar como predeterminado'}).click();
+  await expect(bank).toBeVisible();
+  await expect(bank.getByRole('textbox',{name:'Respuesta 2',exact:true})).toHaveValue('Churros');
+  page.once('dialog',dialog=>dialog.accept());
+  await bank.getByRole('button',{name:'Guardar como predeterminado'}).click();
+  await expect(bank).not.toBeVisible();
+  await expect(page.getByText('Predeterminado de la aplicación',{exact:true})).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Ver preguntas'}).click();
+  await picker.getByRole('button',{name:/Qué comés en un turno/}).click();
+  await bank.getByRole('button',{name:'Eliminar respuesta 2'}).click();
+  await bank.getByRole('spinbutton',{name:'Puntos',exact:true}).fill('100');
+  while (await picker.locator('li').count() > 1) {
+    await picker.locator('li button').first().click();
+    await bank.getByRole('button',{name:'Eliminar pregunta'}).click();
+  }
+  await bank.getByRole('button',{name:'Guardar para la partida'}).click();
+  await expect(page.getByText('Editor · solo para esta partida',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Iniciar partida'}).click();
+  await expect(page.getByRole('heading',{name:'¿Qué comés en un turno?'})).toBeVisible();
+  await expect(page.locator('.answerName')).toHaveCount(1);
+  await reset();
+  await expect(page.getByText('Predeterminado de la aplicación',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Ver preguntas'}).click();
+  await picker.getByRole('button',{name:/Qué comés en un turno/}).click();
+  await expect(bank.getByRole('textbox',{name:'Respuesta 2',exact:true})).toHaveValue('Churros');
 });

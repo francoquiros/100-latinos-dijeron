@@ -1,8 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { configSchema, questionsSchema } from '../../../shared/schemas/game.js';
-import type { GameState } from '../../../shared/types/game.js';
+import { configSchema, questionsSchema, setupConfigSchema } from '../../../shared/schemas/game.js';
+import type { GameState, Question } from '../../../shared/types/game.js';
 const nat = z.number().int().nonnegative();
 const roundSchema = z.object({
   roundIndex: nat, questionId: z.string(), questionVisible: z.boolean(), activeTeamId: z.string().nullable(),
@@ -28,11 +28,14 @@ const gameSchema = z.object({
       r.basePoints !== r.scoringAnswerIndexes.reduce((sum,i) => sum + (q?.answers[i]?.points ?? 0),0))
     ctx.addIssue({code: 'custom', message: 'Estado de ronda inconsistente.'});
 });
-const draftSchema = z.object({config: configSchema.nullable(), questions: questionsSchema.nullable(),
+const draftSchema = z.object({config: setupConfigSchema.nullable(), questions: questionsSchema.nullable(),
   configSource: z.string(), questionsSource: z.string(), errors: z.array(z.string()), warnings: z.array(z.string())});
 const storedSchema = z.object({version: z.literal(1), revision: nat, game: gameSchema.nullable(),
-  history: z.array(gameSchema), draft: draftSchema});
-export interface StoredState { version: 1; revision: number; game: GameState | null; history: GameState[]; draft: z.infer<typeof draftSchema> }
+  history: z.array(gameSchema), draft: draftSchema, defaultQuestions: questionsSchema.optional()});
+export interface StoredState {
+  version: 1; revision: number; game: GameState | null; history: GameState[];
+  draft: z.infer<typeof draftSchema>; defaultQuestions?: Question[];
+}
 export const statePath = () => join(process.env.GAME_DATA_DIR || 'data', 'game-state.json');
 export async function readStore(): Promise<StoredState | null> {
   try { return storedSchema.parse(JSON.parse(await readFile(statePath(), 'utf8'))) as StoredState; }

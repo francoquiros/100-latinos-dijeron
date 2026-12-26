@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyAction, createGame, publicState } from '../../server/src/engine/gameEngine.js';
-import { configSchema, questionsSchema, validatePair } from '../../shared/schemas/game.js';
+import { configSchema, questionsSchema, setupConfigSchema, validatePair } from '../../shared/schemas/game.js';
+import { multipliersForRounds } from '../../shared/rounds.js';
 import type { GameAction, GameConfig, GameState, Question } from '../../shared/types/game.js';
 const config: GameConfig = {
   title:'Juego',subtitle:'Navidad',teams:[{id:'A',name:'A'},{id:'B',name:'B'}],
@@ -13,6 +14,16 @@ const run = (s:GameState,...actions:GameAction[]) => actions.reduce(applyAction,
 const active: GameAction = {type:'setTeam',teamId:'A'};
 const strike: GameAction = {type:'strike'};
 describe('configuración',()=>{
+  it('aplica los rangos por número de ronda y valida sus límites',()=>{
+    const {roundMultipliers: _legacy, ...base} = config;
+    const ranges = [{through:2,multiplier:1},{through:4,multiplier:2},{through:null,multiplier:3}];
+    const setup = setupConfigSchema.parse({...base,roundCount:5,roundMultiplierRanges:ranges});
+    expect(multipliersForRounds(setup,3)).toEqual([1,1,2]);
+    expect(multipliersForRounds(setup,7)).toEqual([1,1,2,2,3,3,3]);
+    expect(multipliersForRounds(config,2)).toEqual([1,2]);
+    expect(setupConfigSchema.safeParse({...setup,roundMultiplierRanges:[ranges[0],ranges[0],ranges[2]]}).success).toBe(false);
+    expect(setupConfigSchema.safeParse({...setup,roundMultiplierRanges:ranges.slice(0,2)}).success).toBe(false);
+  });
   it('valida equipos, preguntas y totales',()=>{
     expect(configSchema.safeParse(config).success).toBe(true);
     expect(configSchema.safeParse({...config,teams:[config.teams[0],config.teams[0]]}).success).toBe(false);
