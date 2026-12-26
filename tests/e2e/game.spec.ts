@@ -1,0 +1,71 @@
+import { test, expect } from '@playwright/test';
+test('administra una partida desde dos pantallas',async({browser})=>{
+  const adminContext=await browser.newContext(), displayContext=await browser.newContext();
+  const admin=await adminContext.newPage(), display=await displayContext.newPage();
+  await admin.goto('/setup');
+  await expect(admin.getByRole('button',{name:'Iniciar partida'})).toBeEnabled();
+  await display.goto('/display');
+  await admin.getByRole('button',{name:'Iniciar partida'}).click();
+  await expect(admin.getByRole('heading',{name:'Control de juego'})).toBeVisible();
+  await admin.getByRole('button',{name:'Mostrar pregunta'}).click();
+  await expect(display.getByRole('heading',{name:'Menciona un país al que siempre le va bien en las Olimpiadas.'})).toBeVisible();
+  await expect(display.getByText('Estados Unidos',{exact:true})).toHaveCount(0);
+  await admin.getByRole('button',{name:'Equipo A toma el control'}).click();
+  await admin.getByRole('button',{name:'Revelar',exact:true}).first().click();
+  await expect(display.getByText('Estados Unidos',{exact:true})).toBeVisible();
+  await display.reload();
+  await expect(display.getByText('Estados Unidos',{exact:true})).toBeVisible();
+  await admin.getByRole('button',{name:'Registrar error'}).click();
+  await admin.getByRole('button',{name:'Registrar error'}).click();
+  await admin.getByRole('button',{name:'Registrar error'}).click();
+  await expect(admin.getByRole('heading',{name:'Oportunidad de robo'})).toBeVisible();
+  await admin.getByRole('button',{name:'Robar',exact:true}).first().click();
+  await expect(admin.getByText('Ganó Equipo B')).toBeVisible();
+  const sound = admin.getByRole('checkbox',{name:'Sonidos habilitados'});
+  await sound.click();
+  await expect(sound).not.toBeChecked();
+  await admin.getByRole('button',{name:'Deshacer'}).click();
+  await expect(admin.getByRole('heading',{name:'Oportunidad de robo'})).toBeVisible();
+  await expect(sound).not.toBeChecked();
+  await admin.reload();
+  await expect(admin.getByRole('heading',{name:'Oportunidad de robo'})).toBeVisible();
+  await expect(sound).not.toBeChecked();
+  await admin.getByRole('button',{name:'Robo fallido'}).click();
+  await admin.getByRole('button',{name:'Siguiente ronda'}).click();
+  await expect(admin.getByRole('heading',{name:'Duelo inicial'})).toBeVisible();
+  await adminContext.close();await displayContext.close();
+});
+
+test('valida archivos y completa una partida personalizada',async({page})=>{
+  await page.goto('/setup');
+  const startButton = page.getByRole('button',{name:'Iniciar partida'});
+  const adminLink = page.getByRole('link',{name:'Ir al administrador'});
+  await expect(startButton.or(adminLink)).toBeVisible();
+  if (await adminLink.isVisible()) {
+    await adminLink.click();
+    page.once('dialog',d=>d.accept());
+    await page.getByRole('button',{name:'Reiniciar partida'}).click();
+  }
+  await expect(page.getByRole('heading',{name:'Prepara la partida'})).toBeVisible();
+  const inputs=page.locator('input[type=file]');
+  await inputs.nth(0).setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{')});
+  await expect(page.getByRole('alert')).toBeVisible();
+  const config={title:'Fiesta',subtitle:'Prueba',teams:[{id:'A',name:'Rojo'},{id:'B',name:'Verde'}],
+    roundMultipliers:[2],maxStrikes:2,includeStealAnswerPoints:false,soundsEnabled:false};
+  const questions=[{id:'one',question:'¿Qué llevas?',answers:[{text:'Pan',points:60},{text:'Agua',points:40}]}];
+  await inputs.nth(0).setInputFiles({name:'config.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(config))});
+  await expect(page.getByText('Rojo',{exact:true})).toBeVisible();
+  await inputs.nth(1).setInputFiles({name:'questions.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(questions))});
+  await page.getByRole('button',{name:'Iniciar partida'}).click();
+  await page.getByRole('button',{name:'Rojo toma el control'}).click();
+  const unrevealed = page.getByRole('button',{name:'Revelar',exact:true});
+  await unrevealed.first().click();
+  await expect(unrevealed).toHaveCount(1);
+  await unrevealed.click();
+  await expect(page.getByRole('heading',{name:'Ronda terminada'})).toBeVisible();
+  await page.getByRole('button',{name:'Deshacer'}).click();
+  await expect(page.getByRole('heading',{name:'Turno activo'})).toBeVisible();
+  await unrevealed.click();
+  await page.getByRole('button',{name:'Ver ganador'}).click();
+  await expect(page.getByRole('heading',{name:'Partida terminada'})).toBeVisible();
+});
