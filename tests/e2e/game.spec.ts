@@ -37,17 +37,20 @@ test('administra una partida desde dos pantallas',async({browser})=>{
   await rounds.fill('2');
   await settings.getByRole('spinbutton',{name:'Errores antes del robo'}).fill('4');
   await expect(settings.locator('.themeSwatches span')).toHaveCount(12);
-  await settings.getByRole('radio',{name:'Océano'}).check();
-  await expect(settings).toHaveAttribute('data-theme','oceano');
+  await expect(settings.getByRole('radio',{name:'Violeta',exact:true})).toHaveCount(0);
+  await settings.getByRole('radio',{name:'Modo oscuro'}).check();
+  await expect(settings).toHaveCSS('--theme-primary','#101722');
   await saveSettings.click();
   await expect(settings).not.toBeVisible();
   await expect(roundSummary.getByText('2',{exact:true})).toBeVisible();
-  await expect(admin.locator('.appShell')).toHaveAttribute('data-theme','oceano');
+  await expect(admin.locator('.appShell')).toHaveCSS('--theme-primary','#101722');
   await display.goto('/display');
-  await expect(display.locator('.displayPage')).toHaveAttribute('data-theme','oceano');
+  await expect(display.locator('.displayPage')).toHaveCSS('--theme-primary','#101722');
   await expect(display.getByRole('button',{name:/activar audio|probar audio/i})).toHaveCount(0);
   await admin.getByRole('button',{name:'Iniciar partida'}).click();
   await expect(admin.getByRole('heading',{name:'Control de juego'})).toBeVisible();
+  await expect(admin.locator('.adminScore small').first()).toHaveCSS('color','rgb(221, 234, 246)');
+  await expect(admin.getByRole('button',{name:'Reiniciar partida'})).toHaveCSS('border-top-color','rgb(255, 182, 180)');
   const currentQuestion = admin.locator('.adminGrid > section h2');
   const firstQuestion = await currentQuestion.innerText();
   const firstAnswer = await admin.locator('.answerName').first().innerText();
@@ -58,6 +61,7 @@ test('administra una partida desde dos pantallas',async({browser})=>{
   await admin.getByRole('button',{name:'Equipo A toma el control'}).click();
   await admin.getByRole('button',{name:'Revelar',exact:true}).first().click();
   await expect(display.getByText(firstAnswer,{exact:true})).toBeVisible();
+  await expect(display.locator('.displayAnswer.open').first()).toHaveCSS('background-color','rgb(27, 69, 64)');
   await expect(display.getByRole('alert')).toContainText('un clic en el tablero');
   await display.getByRole('heading',{name:firstQuestion,exact:true}).click();
   await expect(display.getByRole('alert')).toHaveCount(0);
@@ -66,7 +70,8 @@ test('administra una partida desde dos pantallas',async({browser})=>{
   await expect.poll(playedTones).toEqual([0.06,0.17]);
   await display.reload();
   await expect(display.getByText(firstAnswer,{exact:true})).toBeVisible();
-  await expect(display.locator('.displayTitle h1')).toHaveCSS('color','rgb(121, 226, 239)');
+  await expect(display.locator('.displayTitle h1')).toHaveCSS('color','rgb(209, 237, 255)');
+  await expect(display.locator('.displayFrame')).toHaveCSS('border-top-color','rgb(163, 187, 211)');
   const strikeMarks = display.locator('.strikeOverlay .strikeMark');
   for (let count=1;count<=4;count++) {
     await admin.getByRole('button',{name:'Registrar error'}).click();
