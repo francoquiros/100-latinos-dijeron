@@ -35,6 +35,7 @@ test('administra una partida desde dos pantallas',async({browser})=>{
   await saveSettings.click();
   await expect(settings).toBeVisible();
   await rounds.fill('2');
+  await settings.getByRole('spinbutton',{name:'Errores antes del robo'}).fill('4');
   await expect(settings.locator('.themeSwatches span')).toHaveCount(12);
   await settings.getByRole('radio',{name:'Océano'}).check();
   await expect(settings).toHaveAttribute('data-theme','oceano');
@@ -66,16 +67,20 @@ test('administra una partida desde dos pantallas',async({browser})=>{
   await display.reload();
   await expect(display.getByText(firstAnswer,{exact:true})).toBeVisible();
   await expect(display.locator('.displayTitle h1')).toHaveCSS('color','rgb(121, 226, 239)');
-  await admin.getByRole('button',{name:'Registrar error'}).click();
-  await admin.getByRole('button',{name:'Registrar error'}).click();
-  await admin.getByRole('button',{name:'Registrar error'}).click();
+  const strikeMarks = display.locator('.strikeOverlay .strikeMark');
+  for (let count=1;count<=4;count++) {
+    await admin.getByRole('button',{name:'Registrar error'}).click();
+    await expect(strikeMarks).toHaveCount(count);
+  }
+  await expect(strikeMarks.first()).toHaveCSS('animation-direction','normal, reverse');
   await expect(admin.getByRole('heading',{name:'Oportunidad de robo'})).toBeVisible();
+  await expect(strikeMarks).toHaveCount(0);
   await admin.getByRole('button',{name:'Robar',exact:true}).first().click();
   await expect(admin.getByText('Ganó Equipo B')).toBeVisible();
   const sound = admin.getByRole('checkbox',{name:'Sonidos habilitados'});
   await sound.click();
   await expect(sound).not.toBeChecked();
-  await expect(display.getByText('Sonidos desactivados por el administrador')).toBeVisible();
+  await expect(display.getByRole('img',{name:'Sonidos desactivados por el administrador'})).toBeVisible();
   await admin.getByRole('button',{name:'Deshacer'}).click();
   await expect(admin.getByRole('heading',{name:'Oportunidad de robo'})).toBeVisible();
   await expect(sound).not.toBeChecked();
@@ -88,7 +93,8 @@ test('administra una partida desde dos pantallas',async({browser})=>{
   await expect(currentQuestion).not.toHaveText(firstQuestion);
   await expect(display.getByText('2 / 2',{exact:true})).toBeVisible();
   await admin.getByRole('button',{name:'Equipo A toma el control'}).click();
-  for (let i = 0; i < 3; i++) await admin.getByRole('button',{name:'Registrar error'}).click();
+  for (let i = 0; i < 4; i++) await admin.getByRole('button',{name:'Registrar error'}).click();
+  await expect(strikeMarks).toHaveCount(4);
   await admin.getByRole('button',{name:'Robo fallido'}).click();
   await admin.getByRole('button',{name:'Ver ganador'}).click();
   await expect(admin.getByRole('heading',{name:'Partida terminada'})).toBeVisible();

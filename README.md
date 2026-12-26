@@ -36,7 +36,7 @@ Si el teléfono no conecta, comprueba que ambos dispositivos estén en la misma 
 
 1. Pulsa **Mostrar pregunta** y realiza el duelo inicial verbalmente.
 2. Revela las respuestas acertadas y selecciona el equipo que toma el control.
-3. Registra los errores del equipo activo. Al alcanzar el máximo, el otro equipo tiene una oportunidad de robo.
+3. Registra los errores del equipo activo. El tablero muestra por un momento una X por cada error acumulado en la ronda. Al alcanzar el máximo, el otro equipo tiene una oportunidad de robo.
 4. Selecciona una respuesta oculta para un robo exitoso o pulsa **Robo fallido**.
 5. Al terminar la ronda, los puntos se asignan automáticamente con su multiplicador. Puedes revelar las respuestas restantes sin alterar el marcador.
 6. Avanza hasta ver el resultado final. **Deshacer** revierte la última acción de juego, incluida la asignación automática de puntos.

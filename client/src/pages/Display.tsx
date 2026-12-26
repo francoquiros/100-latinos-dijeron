@@ -5,7 +5,7 @@ import { themeAppearance } from '../styles/theme.js';
 import { gameAudioSource } from '../gameAudio.js';
 
 export default function Display() {
-  const {display:d,connected,effectHandler} = useGame();
+  const {display:d,connected,effectHandler,strikeNotice} = useGame();
   const audio=useRef<HTMLAudioElement|null>(null);
   const armed=useRef(false);
   const [audioError,setAudioError]=useState('');
@@ -49,10 +49,22 @@ export default function Display() {
   const teamName=(id:string|null)=>d?.teams.find(t=>t.id===id)?.name ?? '';
   return <main className="displayPage" {...themeAppearance(d?.theme)}>
     <audio ref={audio} preload="auto"/>
+    {strikeNotice && <div key={strikeNotice.revision} className="strikeOverlay" role="status">
+      <span className="strikeAnnouncement">{strikeNotice.count} {strikeNotice.count===1 ? 'fallo' : 'fallos'}</span>
+      {Array.from({length:strikeNotice.count},(_,i)=><span className="strikeMark" aria-hidden="true" key={i}>✕</span>)}
+    </div>}
     <div className="displayFrame">
       <div className="displayTools"><span className={'connection '+(connected?'online':'offline')}><i/>{connected?'En vivo':'Sin conexión'}</span>
-        <div><button onClick={()=>void fullscreen()}>Pantalla completa</button></div></div>
-      {d && !d.soundsEnabled && <small>Sonidos desactivados por el administrador</small>}
+        <div>
+          {d && !d.soundsEnabled && <svg className="displayMute" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+            role="img" aria-label="Sonidos desactivados por el administrador">
+            <title>Sonidos desactivados por el administrador</title>
+            <path d="M11 5 6 9H3v6h3l5 4V5ZM16 9l5 6m0-6-5 6"/>
+          </svg>}
+          <button onClick={()=>void fullscreen()}>Pantalla completa</button>
+        </div>
+      </div>
       {d?.soundsEnabled && audioError && <small role="alert">{audioError}</small>}
       <header className="displayTitle"><div className="titleRule"><span/><Mark/><span/></div>
         <h1>{d?.title??'100 Latinos Dijeron'}</h1><p>{d?.subtitle??'Edición Navideña'}</p></header>
